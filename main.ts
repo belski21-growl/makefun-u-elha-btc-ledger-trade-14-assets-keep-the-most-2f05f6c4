@@ -9,6 +9,12 @@
 //     is held through, so the bot does not whipsaw on 15-minute noise.
 //   - No trailing stop: swept and rejected (a stop fires on every dip and
 //     re-enters on every bounce, 55 trades and a 0.94 score on practice).
+//   - Re-entry cooldown: after a sell of an asset, no buy of that asset for
+//     at least 1 step (15 minutes). A breakdown followed by a one-candle
+//     bounce cannot flip the bot straight back in, so the whipsaw the wide
+//     exit band does not already filter is cut by one more step. On the
+//     practice window this never fires (no sell there), so it costs nothing
+//     there; it only binds on a window where the bot actually exits.
 //   - No momentum, no single-candle direction: the bot never trades on one
 //     candle's open-vs-close. That is the momentum baseline's rule, and it
 //     scores 0.62 on the practice window (440 whipsaw trades). This bot
@@ -46,13 +52,15 @@ const LOOKBACK = 48; // 48 closes = 12 hours of 15-minute candles
 const ENTRY_BPS = 50; // buy when close is 0.5% above SMA(48)
 const EXIT_BPS = 300; // sell when close is 3% below SMA(48)
 const BUY_PCT = 33; // percent of total holdings per entry
+const REENTRY_COOLDOWN_MS = STEP_MS; // after a sell, no buy of the same asset for 1 step (15 min)
 const HOLD = { action: 'hold' } as const;
 
-/** One asset's view: its close history, whether it holds some, and the order decided on its last line. */
+/** One asset's view: its close history, whether it holds some, the order decided on its last line, and the last sell. */
 interface AssetView {
   closes: bigint[];
   held: boolean;
   pending: { side: 'buy' | 'sell'; t: number } | null;
+  lastSellT: number | null;
 }
 
 const views = new Map<string, AssetView>();
@@ -96,7 +104,7 @@ function decide(line: string): object {
   const { asset, t, open, close } = c;
   if (typeof asset !== 'string' || !Number.isSafeInteger(t) || typeof open !== 'string' || typeof close !== 'string' || !/^[0-9]{1,20}$/.test(open) || !/^[0-9]{1,20}$/.test(close)) return HOLD;
   let v = views.get(asset);
-  if (v === undefined) views.set(asset, (v = { closes: [], held: false, pending: null }));
+  if (v === undefined) views.set(asset, (v = { closes: [], held: false, pending: null, lastSellT: null }));
   // The order decided on this asset's previous line filled at this candle's open only when this is the very next step.
   if (v.pending !== null && (t as number) === v.pending.t + STEP_MS) v.held = v.pending.side === 'buy';
   v.pending = null;
@@ -105,8 +113,14 @@ function decide(line: string): object {
   if (v.closes.length < LOOKBACK) return HOLD;
   const m = sma48(v.closes);
   if (!v.held) {
-    // Flat: enter only on a confirmed uptrend, close 0.5% above the 12-hour mean.
-    if (k * 10000n > m * BigInt(10000 + ENTRY_BPS)) {
+    // Flat: enter only on a confirmed uptrend, close 0.5% above the 12-hour mean,
+    // and only after the re-entry cooldown has passed: no buy within 1 step of a
+    // sell of this asset, so a breakdown followed by a one-candle bounce cannot
+    // flip the bot straight back in. The cooldown is measured from the sell
+    // decision; the sell fills at the next step, so the earliest re-entry is
+    // two steps after the decision, one step after the exit.
+    const cooled = v.lastSellT === null || (t as number) > v.lastSellT + REENTRY_COOLDOWN_MS;
+    if (cooled && k * 10000n > m * BigInt(10000 + ENTRY_BPS)) {
       v.pending = { side: 'buy', t: t as number };
       return { action: 'buy', pct: BUY_PCT };
     }
@@ -115,6 +129,7 @@ function decide(line: string): object {
   // Long: exit only on a real breakdown, close 3% below the 12-hour mean. Dips inside the band are held.
   if (k * 10000n < m * BigInt(10000 - EXIT_BPS)) {
     v.pending = { side: 'sell', t: t as number };
+    v.lastSellT = t as number;
     return { action: 'sell', pct: 100 };
   }
   return HOLD;

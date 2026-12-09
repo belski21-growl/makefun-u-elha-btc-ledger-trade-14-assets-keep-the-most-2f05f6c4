@@ -48,6 +48,18 @@ average of closes and an asymmetric band around it:
   tick. 33% per asset means the three assets together use ~99% of the
   starting BTC when all three are in, and each entry is big enough that
   the 0.3% fee is a small share of the move it is chasing.
+- **Re-entry cooldown.** After a sell of an asset, the bot does not buy
+  that asset again for at least 1 step (15 minutes). A breakdown followed
+  by a one-candle bounce cannot flip it straight back in. The cooldown is
+  measured from the sell decision; the sell fills at the next step, so the
+  earliest re-entry is two steps after the decision, one step after the
+  exit. It never fires on the practice window (no sell there) and never
+  fired on the mirrored window either, so it costs nothing on the data
+  available; it only binds on a window where the bot actually exits, which
+  is the unseen final window it is built for. A synthetic whipsaw test
+  (buy, crash below the exit band, immediate bounce above the entry band)
+  confirms it: without the cooldown the bot re-buys on the very next line,
+  with it the bot holds that line and re-buys one step later.
 - **Long -> sell 100%** when `close < SMA(48) x 0.97`. The close must fall
   at least 3% below the 12-hour mean: a real breakdown, not a dip. Any
   move inside the band is held through.
@@ -127,7 +139,8 @@ decided on an asset's line fills at that asset's next candle (the next
 step, t + 15 minutes), so when the next line closes at exactly that time
 a buy leaves it holding and a sell of 100% leaves it holding none; when
 the next line is later, the order was rejected (no candle) and nothing
-changed. All prices are compared as integers (BigInt); no float ever
+changed. It also records the time of its last sell per asset, for the
+re-entry cooldown. All prices are compared as integers (BigInt); no float ever
 touches a price. There is no randomness, no clock, no network, no import:
 the same lines give the same answers, byte for byte. A line it cannot
 read is answered hold, so the bot stays in lockstep whatever arrives.
