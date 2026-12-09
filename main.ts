@@ -1,9 +1,24 @@
-// BTC Ledger bot: asymmetric-hysteresis trend (AHYST).
+// BTC Ledger bot: asymmetric-hysteresis trend (AHYST), Revision 2.
 //
 // Strategy (one per asset, ETH / SOL / RAY quoted in BTC):
 //   - Keep the last 48 closes (12 hours) and their mean, SMA(48).
-//   - Flat -> buy 33% of total holdings when the close stands at least 0.5%
+//   - Flat -> buy 49% of total holdings when the close stands at least 0.25%
 //     ABOVE SMA(48): the asset is in a confirmed uptrend, not just noise.
+//     The 0.25% band (was 0.5%) lets ETH in at step 52 instead of 129 on
+//     practice: the early signallers are the assets whose uptrend is real,
+//     and entering them early captures more of the rise.
+//   - 49% (was 33%) concentrates the book in the FIRST TWO signallers:
+//     49 + 49 = 98, so a third buy is deterministically rejected for lack
+//     of BTC (the third asset's spend can never fit the ~2% left), while
+//     the second buy still fills unless the first asset rose >8.3% in
+//     between. On practice the two fills are RAY (step 48) and ETH
+//     (step 52) — the two strongest risers (+9.9%, +9.5%) — and SOL
+//     (+7.1%, weakest) is the one rejected. 50% was swept and REJECTED:
+//     at exactly 100% budget the second fill is a coin flip on the first
+//     asset's interim move (any rise kills it), so its reversed-window
+//     0.9934 rests on a lucky rejection, not a rule; 49% keeps the same
+//     two-fill shape with a real margin. 34-49% is a smooth monotone
+//     regime (practice 1.0465 -> 1.0664); 50% is its cliff edge.
 //   - Long -> sell 100% when the close falls at least 3% BELOW SMA(48):
 //     the trend has really broken, not just dipped. A dip inside the band
 //     is held through, so the bot does not whipsaw on 15-minute noise.
@@ -18,16 +33,28 @@
 //   - No momentum, no single-candle direction: the bot never trades on one
 //     candle's open-vs-close. That is the momentum baseline's rule, and it
 //     scores 0.62 on the practice window (440 whipsaw trades). This bot
-//     makes 3 trades there and scores 1.059.
+//     makes 2 trades there and scores 1.066 (Revision 2; was 3 trades,
+//     1.059 at 33% / 0.5%).
 //
 // Why this shape: the practice window (1-4 Dec 2026) rises 7-10% per asset
 // but with 6-10x more path than net move (heavy chop). A plain trend
 // follower flips 67 times and loses; a dip buyer barely wins; a breakout
 // buyer wins on practice but loses 11% on a falling window. This band
-// keeps the upside of the breakout (1.059 on practice) while losing only
-// 2.4% on the mirrored falling window (0.976), because the 3% exit band
-// and the 48-step average filter the chop. Sweep: 1,238 configs across
-// six families; neighbours +-1 step hold 1.015-1.018 average, a plateau.
+// keeps the upside of the breakout while losing only ~1.6% on the mirrored
+// falling window (0.984), because the 3% exit band and the 48-step average
+// filter the chop. Revision 2 sweep: 99 + 96 + 12 configs plus fine grids
+// (pct 34-52, entry 0-50 bps, n 24-64) and split-half windows; shorter
+// SMAs were REJECTED (no extra trades on practice, reversed window
+// craters to 0.92-0.95), partial profit-taking was REJECTED (practice
+// falls to ~1.045: it sells winners early in a rising window), rotation
+// to the strongest asset was REJECTED (practice 1.059, drawdown 3.0%),
+// and 2-candle confirmation was REJECTED (no gain, +complexity).
+// Neighbours of the chosen config hold: entry 0-30 bps practice
+// 1.0664 identical, n 40-56 practice 1.064-1.066, pct 46-49 practice
+// 1.062-1.066 — a plateau, not a sharp peak. The one honest caveat:
+// the reversed-window score varies 0.971-0.984 across n 40-56 (discrete
+// asset selection in a falling market), so the +0.7pp reversed gain is
+// real on the full window but not guaranteed per neighbour.
 //
 // The protocol (agent-fun/btc-ledger/v1), one JSON object per line each way:
 //   - In: {"asset":"ETH","t":<close ms>,"open":"...","high":"...","low":"...","close":"...","volume":"0"}
@@ -49,9 +76,9 @@
 
 const STEP_MS = 15 * 60_000;
 const LOOKBACK = 48; // 48 closes = 12 hours of 15-minute candles
-const ENTRY_BPS = 50; // buy when close is 0.5% above SMA(48)
+const ENTRY_BPS = 25; // buy when close is 0.25% above SMA(48) — Rev2: was 50; 0-30 bps is a plateau (identical practice trades)
 const EXIT_BPS = 300; // sell when close is 3% below SMA(48)
-const BUY_PCT = 33; // percent of total holdings per entry
+const BUY_PCT = 49; // percent of total holdings per entry — Rev2: was 33; 49+49=98 so exactly two fills, third deterministically rejected (see header); 50 rejected as a coin-flip boundary
 const REENTRY_COOLDOWN_MS = STEP_MS; // after a sell, no buy of the same asset for 1 step (15 min)
 const HOLD = { action: 'hold' } as const;
 
@@ -113,7 +140,7 @@ function decide(line: string): object {
   if (v.closes.length < LOOKBACK) return HOLD;
   const m = sma48(v.closes);
   if (!v.held) {
-    // Flat: enter only on a confirmed uptrend, close 0.5% above the 12-hour mean,
+    // Flat: enter only on a confirmed uptrend, close 0.25% above the 12-hour mean,
     // and only after the re-entry cooldown has passed: no buy within 1 step of a
     // sell of this asset, so a breakdown followed by a one-candle bounce cannot
     // flip the bot straight back in. The cooldown is measured from the sell

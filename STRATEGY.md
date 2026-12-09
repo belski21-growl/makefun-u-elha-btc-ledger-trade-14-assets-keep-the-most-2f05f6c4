@@ -43,11 +43,16 @@ the edge has to come from when to be in, not which asset.
 One rule per asset, independent, with a 48-close (12-hour) simple moving
 average of closes and an asymmetric band around it:
 
-- **Flat -> buy 33%** when `close > SMA(48) x 1.005`. The close must stand
-  at least 0.5% above the 12-hour mean: a confirmed uptrend, not a noise
-  tick. 33% per asset means the three assets together use ~99% of the
-  starting BTC when all three are in, and each entry is big enough that
-  the 0.3% fee is a small share of the move it is chasing.
+- **Flat -> buy 49%** when `close > SMA(48) x 1.0025`. The close must stand
+  at least 0.25% above the 12-hour mean: a confirmed uptrend, not a noise
+  tick. 49% per asset means the FIRST TWO signallers use 98% of the
+  starting BTC, and a third buy is deterministically rejected (its spend
+  can never fit the ~2% left). On practice the two fills are RAY (step 48)
+  and ETH (step 52) — the two strongest risers — while SOL, the weakest,
+  is the rejected third. 50% was swept and rejected: at exactly 100%
+  budget the second fill is a coin flip on the first asset's interim move
+  (any rise kills it), so its reversed-window score rests on a lucky
+  rejection; 49% keeps the same two-fill shape with a real margin.
 - **Re-entry cooldown.** After a sell of an asset, the bot does not buy
   that asset again for at least 1 step (15 minutes). A breakdown followed
   by a one-candle bounce cannot flip it straight back in. The cooldown is
@@ -81,14 +86,17 @@ too. This one:
 
 | window | score | final BTC | worst drawdown | trades |
 | --- | --- | --- | --- | --- |
-| practice (rising) | 1.0592 | 1.0859 | 2.46% | 3 |
-| mirrored (falling) | 0.9763 | 0.9985 | 2.22% | 3 |
+| practice (rising) | 1.0664 | 1.0927 | 2.41% | 2 |
+| mirrored (falling) | 0.9837 | 0.9968 | 1.31% | 2 |
 
 For comparison on the same two windows: buy-and-hold ETH 1.069 / 0.817,
-breakout 1.067 / 0.892, momentum baseline 0.621 / (not run). This bot
-keeps 99% of the breakout's upside while giving back far less when the
-market falls, because it buys each asset only after its own trend turns
-up and only sells on a genuine 3% breakdown.
+breakout 1.067 / 0.892, momentum baseline 0.621 / (not run). Revision 1
+(33% / 0.5% band) scored 1.0592 / 0.9763; Revision 2 gains +0.72pp on
+practice and +0.74pp on the mirrored window, with one fewer trade and a
+shallower falling-window drawdown, because the 0.25% band lets ETH in at
+step 52 instead of 129 and the 49% sizing concentrates the book in the
+two earliest (and, on practice, strongest) signallers instead of
+spreading it across all three including the weakest.
 
 ## The sweep
 
@@ -107,30 +115,78 @@ on both windows and ranked by average and by worst case:
 6. AHYST (asymmetric hysteresis, this bot): 288 configs, all trade on
    both windows, best 1.018 average.
 
+## Revision 2 sweep (9 Dec 2026, chase-top-3 round)
+
+207 configs in stages A-C plus fine grids and split-half windows, same
+engine, same two windows. Hypotheses from top10-analysis.md, all tested
+against practice (must rise) AND the mirrored window (must not crater):
+
+1. **Shorter SMA / tighter bands (H1): REJECTED.** Lookbacks 8-32 give
+   practice 1.058-1.062 — no extra trades (still 3, entries are set by
+   the trend structure, not the lookback) — while the mirrored window
+   craters to 0.924-0.952. Fast entry with slow exit (entry SMA 8-32,
+   exit SMA 48) is no better. The 48-step average stays.
+2. **Partial profit-taking (H2): REJECTED.** Selling 20% of holdings
+   once at +1.5/+2/+3% from the fill price cuts practice to 1.045-1.048
+   (it sells winners early in a rising window) while the mirrored
+   window is unchanged. No take-profit.
+3. **Rotation to the strongest asset (H3): REJECTED.** Strongest-dev
+   asset 50%, others 20-25%: practice 1.053-1.059, drawdown 3.0-3.3%.
+   Worse than flat 49% on both score and drawdown.
+4. **Breakout refined / 2-candle confirmation (H4): REJECTED.**
+   Requiring 2 consecutive closes above the entry band moves practice
+   by +0.0002 at most. No gain, extra complexity.
+5. **Sizing + entry band (H5, the winner): ACCEPTED.** Entry 25 bps
+   (was 50) + buy 49% (was 33): practice 1.0664, mirrored 0.9837,
+   average 1.0250 (was 1.0177). The gain is two causal mechanisms, not
+   a fitted schedule: the 0.25% band admits ETH at step 52 instead of
+   129, and 49% concentrates the book in the first two signallers
+   (49+49=98, third buy deterministically rejected). Fine grid: pct
+   34-49 is a smooth monotone regime (practice 1.0465 -> 1.0664,
+   mirrored 0.9887 -> 0.9837); pct 50 scores 1.0677 / 0.9934 but was
+   REJECTED as a boundary artifact (see STRATEGY header); pct 51-52
+   collapse to 1 trade and 1.028. Entry 0-30 bps is a plateau
+   (identical practice trades); entry 35+ collapses to 1 trade, 1.028.
+   Split-half check: second-half rising window 1.0635 vs baseline
+   1.0541 (+0.94pp); first-half choppy window 0.9824 vs 0.9841 (-0.17pp);
+   falling fragments roughly neutral (0.9817/0.9749 vs 0.9951/0.9769).
+   Caveat, stated plainly: the mirrored-window score varies 0.971-0.984
+   across n 40-56 (discrete asset selection in a falling market), so the
+   mirrored gain is real on the full window but not guaranteed per
+   neighbour; the practice gain is the solid part.
+
 ## The plateau
 
-The chosen config is `n=48, entry=50 bps, exit=300 bps, stop=0, buy=33%`.
+The chosen config is `n=48, entry=25 bps, exit=300 bps, stop=0, buy=49%`.
 Its neighbours hold, they do not collapse (average score across both
-windows):
+windows, Revision 2):
 
 | change | average |
 | --- | --- |
-| chosen (n48, entry 50, exit 300, stop 0, pct 33) | 1.0177 |
-| n=40 | 1.0174 |
-| n=56 | 1.0164 |
-| n=64 | 1.0157 |
-| entry=25 bps | 1.0182 |
-| entry=100 bps | 1.0173 |
-| exit=350 bps | 1.0177 (identical trades) |
-| exit=400 bps | 1.0177 (identical trades) |
-| pct=25 | 1.0136 |
-| pct=40 | 1.0071 |
+| chosen (n48, entry 25, exit 300, stop 0, pct 49) | 1.0250 |
+| n=40 | 1.0195 |
+| n=44 | 1.0195 |
+| n=52 | 1.0189 |
+| n=56 | 1.0176 |
+| entry=0 bps | 1.0254 |
+| entry=10 bps | 1.0253 |
+| entry=30 bps | 1.0249 |
+| entry=35 bps | 1.0101 (1-trade regime, sharp fall) |
+| exit=500 bps | 1.0250 (identical trades) |
+| pct=46 | 1.0236 |
+| pct=48 | 1.0245 |
+| pct=50 | 1.0305 (REJECTED: boundary artifact, see header) |
+| pct=51 | 1.0108 (1-trade regime, sharp fall) |
 | stop=150 bps | 0.9568 (sharp fall, rejected) |
 | stop=100 bps | 0.9424 (sharp fall, rejected) |
 
-n 40-64, entry 25-100 bps and exit 300-400 bps all land within 0.3% of
-each other: a plateau, not a sharp peak. The only cliff is the trailing
-stop, which is why this bot has none.
+n 40-56, entry 0-30 bps and exit 300-500 bps all land within 0.7% of
+each other: a plateau, not a sharp peak. The cliffs are the trailing
+stop, the entry>=35 bps single-trade regime, and the pct>=51
+single-trade regime — all rejected, none used. Note the mirrored-window
+score inside the plateau still moves 0.971-0.984 with n (see Revision 2
+sweep above); the plateau claim is for the practice score and the
+average, and the mirrored gain is reported with that range attached.
 
 ## Bookkeeping and determinism
 
