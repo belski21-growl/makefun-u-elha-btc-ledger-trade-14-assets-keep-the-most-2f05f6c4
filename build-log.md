@@ -180,6 +180,71 @@ raises the causal ceiling slightly and keeps the falling-window
 behaviour intact, which is the only honest way the entry can profit
 when DP-schedule entries fall over in the final window.
 
+## Revision 3: entry band to the mean (10 Dec 2026, ~10:35-11:00 WIB)
+
+Reason: Rev3 sweep of new hypotheses H6-H16 (see STRATEGY.md Revision 3
+sweep). Skill: btc-race-bot v1 (regime first, faithful backtester, sweep
+plateau, 2x driver, dev gate, distinctness).
+
+What changed in main.ts (genuine revision, 2+ separate edits):
+ENTRY_BPS +25 -> -40 (buy when close is within 0.4% BELOW SMA(48) or
+above it — the entry band moved to the mean) plus the entry comment and
+the header rewritten to document the mechanism, the plateau centre, and
+the -60 bps cliff. LOOKBACK 48, EXIT_BPS 300, BUY_PCT 49, cooldown 1
+step unchanged.
+
+Sweep (~120 configs, kit's own sim/btc-ledger/ledger.ts, practice +
+time-reversed practice, scripts
+~/workspace/makefun/tmp-workspace/btc-ledger/sweep-rev3*.mjs):
+- H6 vol filter: REJECTED (no-op 200-2000 bps; binds only at 100-150
+  bps and hurts). H7 cross-asset >=2: REJECTED (1.0653 / 0.9782).
+  H8 portfolio-DD exit: REJECTED (400-500 bps never fires; <=300 bps
+  whipsaws 94-166 trades, 0.66-0.82). H9 SMA-slope exit K=2-8:
+  REJECTED (0.94-0.99 / 0.86-0.89). H10 staged 25+24 / 20+29:
+  REJECTED neutral (1.0664 / 0.9806-0.9836). H11 EMA filter:
+  REJECTED (down dd 3.30%); RSI 40-60 no-op. H12 late-entry ban:
+  no-op, NOT shipped (untested insurance). H13 armed trailing stop:
+  REJECTED (best 1.0655). H14 exit 250-800 bps identical. H16 add
+  below fill: never fires. Longer SMA 60/72/96: REJECTED (1.040-1.045).
+- Winner, entry band: -50/-40/-25 bps all practice 1.0691; -60 and
+  below fall to 1.0587 (SOL triple-signals at step 47, RAY rejected);
+  -10/0/+25 give Rev2's 1.0664. Chosen -40 bps = centre of the
+  above-bar plateau -55..-25, mirrored 0.9891 (best in grid).
+  Neighbours hold: n 47/49 (1.0687/1.0695), entry -45/-35 (identical
+  1.0691), exit 250/400 (identical), pct 48 (1.0678). Split-half: 1st
+  half 0.9849 vs Rev2 0.9824, 2nd half 1.0709 vs 1.0635; falling
+  fragments 0.9862 vs 0.9817 and 0.9899 vs 0.9749.
+
+Scores, before vs after (validation below):
+- practice (official kit grade-local, --driver process): before
+  1,066,351,110,996, after 1,069,131,960,124 (+0.27pp). Final
+  1,095,492,763,453 (was 1,092,701,242,898), drawdown 24,062 ppm (was
+  24,114), 2 trades (ETH buy step 47->48, RAY buy step 47->48; SOL buy
+  rejected insufficient_btc — the designed 3rd rejection), 1 of 864
+  decisions rejected, fees 6,176,186,852 pBTC, bar met, L1 regrade
+  reproduced byte for byte.
+  result_sha256 71904b35caca6c8f30c6a2d92ec82e4169e6d00b76f840da29ef9016b1cf031b
+  (process driver, node v24.22.1 here vs server node22 — hash differs
+  there, not the score). action_log_sha256
+  96c0fe48465b6c8142f10addf2c7468046181a1ff37b6f5717d0731a7caab276.
+- mirrored (real main.ts subprocess, kit ledger engine,
+  verify-rev3-reversed.mjs): before 0.9837, after 0.989131232107.
+  Final 1.002244177111, drawdown 13,083 ppm, 2 trades (SOL fill step
+  97, ETH fill step 100; RAY buy rejected insufficient_btc at step 99),
+  byte-identical 2x, 864 decisions, 4 garbage tail lines all hold.
+- Determinism after the revision: subprocess run twice on the practice
+  candles AND twice on the reversed candles, outputs byte-identical
+  both windows, 864 decisions each, exit 0; grade-local's two
+  executions + L1 regrade reproduced byte for byte.
+
+Honest caveat for the parent: the gain is +0.27pp practice /
++0.54pp mirrored — small, and it rests in part on one candle (SOL
+-58 bps vs its mean at step 47, 8 bps below the -50 line). The final
+window (11-14 Dec) is unseen; this revision raises the causal ceiling
+slightly and improves the falling-window record, which is the only
+honest way the entry can profit when DP-schedule entries fall over in
+the final window. 1.4295 stays unreachable for a causal bot.
+
 ## Files
 
 - main.ts (Node 22, stdlib only, erasable TypeScript, no imports)
